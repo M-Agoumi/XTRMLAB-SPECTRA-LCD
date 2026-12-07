@@ -17,6 +17,7 @@ Usage:  python tools/ai_review/prepare_review.py SHA
 
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -45,6 +46,11 @@ CODE_EXTENSIONS = (".py", ".pyw", ".spec", ".js", ".jsx", ".ts", ".tsx", ".ps1",
 # model reported 4.4-4.6 characters per token; 3.8 errs on the safe side.
 # Step 4 logs the real count Ollama returns (prompt_eval_count) to check this.
 CHARS_PER_TOKEN = 3.8
+
+# Step 7: also add code found by meaning (RAG). Off unless AI_REVIEW_RAG=1,
+# so the same PR can be reviewed with and without it and compared.
+USE_RAG = os.environ.get("AI_REVIEW_RAG") == "1"
+RAG_BUDGET = 1500            # tokens at most for retrieved pieces, per chunk
 
 
 def tokens(text: str) -> int:
@@ -137,9 +143,28 @@ def related_code(head: str, path: str, lines: set[int], index: dict,
     return [p for p in picked if p]
 
 
+def similar_code(f: dict, rag_index: list[dict] | None) -> list[str]:
+    """Pieces of the repo closest in meaning to what this file added."""
+    if not rag_index:
+        return []
+    from rag import search  # imported here: rag itself imports this module's callers
+    added = "\n".join(r[1:] for r in f["patch"].splitlines()
+                      if r.startswith("+") and not r.startswith("+++"))
+    out, used = [], 0
+    for hit in search(rag_index, added[:1500], k=3, exclude_path=f["path"]):
+        piece = (f"{hit['path']}:{hit['line']}  {hit['name']}  (similarity {hit['score']})\n"
+                 f"```\n{hit['text']}\n```")
+        if used + tokens(piece) > RAG_BUDGET:
+            break
+        out.append(piece)
+        used += tokens(piece)
+    return out
+
+
 # ---- planning -----------------------------------------------------------
 
-def render(path: str, patch: str, findings: list[dict], related: list[str]) -> str:
+def render(path: str, patch: str, findings: list[dict], related: list[str],
+           similar: list[str] = ()) -> str:
     """The chunk as the model will read it."""
     parts = [f"### File: {path}", "```diff", patch.rstrip(), "```"]
     if findings:
@@ -149,20 +174,28 @@ def render(path: str, patch: str, findings: list[dict], related: list[str]) -> s
     if related:
         parts.append("Related code (definitions the changed lines call):")
         parts += [f"- {r}" for r in related]
+    if similar:
+        parts.append("Similar code elsewhere in the repo (found by meaning, may or may not "
+                     "matter; use it to spot inconsistencies or reuse, do not review it):")
+        parts += similar
     return "\n".join(parts)
 
 
-def plan_file(diff: dict, f: dict, findings: list[dict], index: dict) -> list[dict]:
+def plan_file(diff: dict, f: dict, findings: list[dict], index: dict,
+              rag_index: list[dict] | None = None) -> list[dict]:
     path, lines = f["path"], set(f["changed_lines"])
     # Whole-function context only makes sense for code; for Markdown or JSON
     # git would treat the entire file as "the function".
     is_python = path.endswith((".py", ".pyw"))
     full = function_context_patch(diff["base"], diff["head"], path) if is_python else f["patch"]
     related = related_code(diff["head"], path, lines, index, full)
+    similar = similar_code(f, rag_index)
 
-    # Try the richest version first, then give things up one at a time.
-    for patch, rel in ((full, related), (full, []), (f["patch"], [])):
-        text = render(path, patch, findings, rel)
+    # Try the richest version first, then give things up one at a time:
+    # retrieved-by-meaning goes first, being the least certain to matter.
+    for patch, rel, sim in ((full, related, similar), (full, related, []),
+                            (full, [], []), (f["patch"], [], [])):
+        text = render(path, patch, findings, rel, sim)
         if tokens(text) <= CHUNK_BUDGET:
             return [{"path": path, "part": "whole file", "tokens": tokens(text), "text": text,
                      "lines": sorted(lines), "findings": findings}]
@@ -227,6 +260,10 @@ def plan(sha: str) -> dict:
     diff = collect(sha)
     findings = analyse(diff)
     index = definitions_at(diff["head"])
+    rag_index = None
+    if USE_RAG:
+        from rag import build_index
+        rag_index = build_index(diff["head"])  # the repo as it is after this merge
 
     rank = {"error": 0, "warning": 1, "note": 2}
     def priority(f: dict) -> tuple:
@@ -239,7 +276,8 @@ def plan(sha: str) -> dict:
         if not f["path"].endswith(CODE_EXTENSIONS):
             diff["skipped"].append({"path": f["path"], "reason": "not code"})
         elif f["changed_lines"]:  # a deleted file has nothing new to review
-            chunks += plan_file(diff, f, [x for x in findings if x["path"] == f["path"]], index)
+            chunks += plan_file(diff, f, [x for x in findings if x["path"] == f["path"]], index,
+                                rag_index)
 
     return {
         "base": diff["base"], "head": diff["head"],

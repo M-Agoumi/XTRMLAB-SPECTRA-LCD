@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from collect_diff import NO_WINDOW, REPO_ROOT, git
+from prepare_review import USE_RAG
 from review import MODEL, review
 
 PIPELINE_VERSION = "1"  # bump when prompts, schema or rules change
@@ -35,7 +36,9 @@ def gh(*args: str, stdin: str | None = None) -> str:
 # ---- cache --------------------------------------------------------------
 
 def cache_path(sha: str) -> Path:
-    key = hashlib.sha256(f"{MODEL}|{PIPELINE_VERSION}".encode()).hexdigest()[:8]
+    # Everything that changes the review belongs in the key: model, pipeline, RAG.
+    settings = f"{MODEL}|{PIPELINE_VERSION}" + ("|rag" if USE_RAG else "")
+    key = hashlib.sha256(settings.encode()).hexdigest()[:8]
     folder = Path(REPO_ROOT) / git("rev-parse", "--git-common-dir").strip() / "ai-review"
     folder.mkdir(parents=True, exist_ok=True)
     return folder / f"{sha}-{key}.json"
