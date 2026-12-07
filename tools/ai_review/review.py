@@ -232,6 +232,11 @@ def review(sha: str) -> dict:
         check_window("summary", len(listing) // 4, stats)
         # Keep only real indexes, so a hallucinated "[42]" can't break step 5.
         summary["top_issues"] = [n for n in summary["top_issues"] if 0 <= n < len(issues)][:5]
+        # The risk level is a rule, not an opinion, so code decides it. The
+        # model rated #48 "low" once and "high" the next time, for the same
+        # single minor issue.
+        worst = issues[0]["severity"]  # issues are sorted worst first
+        summary["risk"] = {"critical": "high", "major": "medium"}.get(worst, "low")
     else:
         summary = {"summary": "No problems found in the changed lines.",
                    "risk": "low", "top_issues": []}

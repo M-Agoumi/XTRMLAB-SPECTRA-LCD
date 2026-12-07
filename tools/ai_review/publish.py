@@ -23,7 +23,7 @@ from collect_diff import NO_WINDOW, REPO_ROOT, git
 from prepare_review import USE_RAG
 from review import MODEL, review
 
-PIPELINE_VERSION = "1"  # bump when prompts, schema or rules change
+PIPELINE_VERSION = "2"  # bump when prompts, schema or rules change
 MARKER = "<!-- ai-review -->"
 ICON = {"critical": "🔴", "major": "🟠", "minor": "🟡", "nit": "⚪"}
 

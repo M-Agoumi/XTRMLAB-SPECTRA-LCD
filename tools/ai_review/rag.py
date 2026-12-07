@@ -97,8 +97,12 @@ def embed(texts: list[str], kind: str) -> list[list[float]]:
     """nomic-embed-text wants a task prefix: documents and queries are
     embedded slightly differently, which improves the matches."""
     prefix = "search_document: " if kind == "document" else "search_query: "
+    # keep_alive 0: unload the embedding model straight after. Left loaded
+    # next to qwen2.5-coder it filled the 12 GB card, and the Windows NVIDIA
+    # driver then silently spilled into system RAM: PR #8 took 26 minutes
+    # instead of 76 s. Reloading 274 MB costs well under a second.
     body = json.dumps({"model": EMBED_MODEL, "input": [prefix + t for t in texts],
-                       "keep_alive": "10m"}).encode()
+                       "keep_alive": 0}).encode()
     request = urllib.request.Request(f"{OLLAMA_URL}/api/embed", body,
                                      {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=600) as response:
