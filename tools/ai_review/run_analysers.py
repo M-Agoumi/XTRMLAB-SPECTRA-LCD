@@ -100,6 +100,14 @@ def analyse(diff: dict) -> list[dict]:
     return sorted(on_changed_lines, key=lambda f: (order[f["severity"]], f["path"], f["line"]))
 
 
+def read_json(path: str) -> dict:
+    # Windows PowerShell 5.1's ">" writes UTF-16 with a byte-order mark,
+    # PowerShell 7 writes UTF-8. Accept both, whichever shell made the file.
+    raw = Path(path).read_bytes()
+    encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    return json.loads(raw.decode(encoding))
+
+
 if __name__ == "__main__":
-    report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    report = read_json(sys.argv[1])
     print(json.dumps(analyse(report), indent=2))
