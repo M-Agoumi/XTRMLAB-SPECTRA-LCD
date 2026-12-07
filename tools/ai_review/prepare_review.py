@@ -37,6 +37,10 @@ SAFETY = 0.9                 # our token count is an estimate, keep 10% spare
 CHUNK_BUDGET = int((NUM_CTX - RESERVED_FOR_ANSWER - RESERVED_FOR_INSTRUCTIONS) * SAFETY)
 MAX_CHUNKS = 20              # a huge PR gets its 20 most important pieces
 
+# Only code goes to the model. On PR #48 it "reviewed" CHANGELOG.md and filed
+# a bug against a changelog line; prose is not worth the GPU time.
+CODE_EXTENSIONS = (".py", ".pyw", ".spec", ".js", ".jsx", ".ts", ".tsx", ".ps1", ".bat", ".vbs")
+
 # Ollama has no "count tokens" call, so we estimate. On this repo's diffs the
 # model reported 4.4-4.6 characters per token; 3.8 errs on the safe side.
 # Step 4 logs the real count Ollama returns (prompt_eval_count) to check this.
@@ -160,7 +164,8 @@ def plan_file(diff: dict, f: dict, findings: list[dict], index: dict) -> list[di
     for patch, rel in ((full, related), (full, []), (f["patch"], [])):
         text = render(path, patch, findings, rel)
         if tokens(text) <= CHUNK_BUDGET:
-            return [{"path": path, "part": "whole file", "tokens": tokens(text), "text": text}]
+            return [{"path": path, "part": "whole file", "tokens": tokens(text), "text": text,
+                     "lines": sorted(lines), "findings": findings}]
 
     # Still too big: one request per hunk; a hunk that is itself too big
     # (a new 800-line file is a single hunk) is split into pieces.
@@ -170,7 +175,8 @@ def plan_file(diff: dict, f: dict, findings: list[dict], index: dict) -> list[di
         for j, (piece, own) in enumerate(pieces, 1):
             text = render(path, piece, own, [])
             part = f"hunk {i}" if len(pieces) == 1 else f"hunk {i}, piece {j}/{len(pieces)}"
-            chunks.append({"path": path, "part": part, "tokens": tokens(text), "text": text})
+            chunks.append({"path": path, "part": part, "tokens": tokens(text), "text": text,
+                           "lines": sorted(lines), "findings": own})
     return chunks
 
 
@@ -230,7 +236,9 @@ def plan(sha: str) -> dict:
 
     chunks = []
     for f in sorted(diff["files"], key=priority):
-        if f["changed_lines"]:  # a deleted file has nothing new to review
+        if not f["path"].endswith(CODE_EXTENSIONS):
+            diff["skipped"].append({"path": f["path"], "reason": "not code"})
+        elif f["changed_lines"]:  # a deleted file has nothing new to review
             chunks += plan_file(diff, f, [x for x in findings if x["path"] == f["path"]], index)
 
     return {
