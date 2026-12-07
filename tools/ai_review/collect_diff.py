@@ -13,11 +13,14 @@ import re
 import subprocess
 import sys
 from fnmatch import fnmatch
+from pathlib import Path
 
 # Files that cost tokens but tell a reviewer nothing: build output, vendored
 # libraries, binaries, machine-written logs and lockfiles.
+# fnmatch's "*" also matches "/", so "*dist/*" catches frontend/dist/ too.
 SKIP_PATTERNS = [
-    "dist/*", "build/*", "lib/*", "lib_*/*", "__pycache__/*",
+    "dist/*", "*/dist/*", "build/*", "*/build/*", "*/node_modules/*",
+    "lib/*", "lib_*/*", "*__pycache__/*", "*.min.js", "*.map",
     "*.lock", "package-lock.json", "poetry.lock", "*.log",
     "*.ico", "*.png", "*.jpg", "*.dll", "*.exe", "*.pyd",
 ]
@@ -27,10 +30,18 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 def git(*args: str) -> str:
+    # Always run from the repo root: "git diff -- path" reads path relative
+    # to the current folder, so from a subfolder every patch came out empty.
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
+        encoding="utf-8", errors="replace", cwd=REPO_ROOT,
     ).stdout
+
+
+REPO_ROOT = subprocess.run(
+    ["git", "rev-parse", "--show-toplevel"], cwd=Path(__file__).parent,
+    check=True, capture_output=True, text=True,
+).stdout.strip()
 
 
 def changed_lines(patch: str) -> list[int]:

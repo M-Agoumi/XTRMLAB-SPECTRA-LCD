@@ -20,6 +20,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from collect_diff import REPO_ROOT
+
 IMAGE = "ai-review-analysers:1"
 DOCKERFILE_DIR = Path(__file__).parent
 
@@ -31,7 +33,7 @@ def build_image() -> None:
 
 
 def export_commit(sha: str, dest: Path) -> None:
-    archive = subprocess.run(["git", "archive", "--format=tar", sha],
+    archive = subprocess.run(["git", "archive", "--format=tar", sha], cwd=REPO_ROOT,
                              check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(dest, filter="data")
