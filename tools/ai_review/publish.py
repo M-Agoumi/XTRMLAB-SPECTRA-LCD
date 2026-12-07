@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from collect_diff import REPO_ROOT, git
+from collect_diff import NO_WINDOW, REPO_ROOT, git
 from review import MODEL, review
 
 PIPELINE_VERSION = "1"  # bump when prompts, schema or rules change
@@ -29,7 +29,7 @@ ICON = {"critical": "🔴", "major": "🟠", "minor": "🟡", "nit": "⚪"}
 
 def gh(*args: str, stdin: str | None = None) -> str:
     return subprocess.run(["gh", *args], input=stdin, check=True, capture_output=True,
-                          text=True, encoding="utf-8", cwd=REPO_ROOT).stdout
+                          text=True, encoding="utf-8", cwd=REPO_ROOT, **NO_WINDOW).stdout
 
 
 # ---- cache --------------------------------------------------------------
@@ -146,7 +146,13 @@ def publish(sha: str, do_post: bool, fresh: bool = False) -> str | None:
     if pr is None:
         print(f"{sha[:7]} is not the merge commit of a PR, nothing to do", file=sys.stderr)
         return None
-    body = render(cached_review(sha, fresh), repo)
+    result = cached_review(sha, fresh)
+    if not result["reviewed"] and not result["analyser_findings"]:
+        # e.g. a Dependabot bump of requirements.txt: no code, so a comment
+        # saying "no problems" would only be noise on the PR.
+        print(f"PR #{pr}: no code changed, no comment", file=sys.stderr)
+        return None
+    body = render(result, repo)
     if not do_post:
         print(f"--- dry run: comment for PR #{pr} ---\n{body}")
         return None

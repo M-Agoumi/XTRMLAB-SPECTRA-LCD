@@ -9,6 +9,7 @@ Usage:  python tools/ai_review/collect_diff.py [SHA]     (default: HEAD)
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -25,6 +26,10 @@ SKIP_PATTERNS = [
     "*.ico", "*.png", "*.jpg", "*.dll", "*.exe", "*.pyd",
 ]
 
+# Run child processes without a console window. Under pythonw (Task
+# Scheduler) each git/docker/gh call would otherwise flash a black window.
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
 # "@@ -12,3 +12,9 @@": the new side starts at line 12 and spans 9 lines.
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -34,13 +39,13 @@ def git(*args: str) -> str:
     # to the current folder, so from a subfolder every patch came out empty.
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", cwd=REPO_ROOT,
+        encoding="utf-8", errors="replace", cwd=REPO_ROOT, **NO_WINDOW,
     ).stdout
 
 
 REPO_ROOT = subprocess.run(
     ["git", "rev-parse", "--show-toplevel"], cwd=Path(__file__).parent,
-    check=True, capture_output=True, text=True,
+    check=True, capture_output=True, text=True, **NO_WINDOW,
 ).stdout.strip()
 
 

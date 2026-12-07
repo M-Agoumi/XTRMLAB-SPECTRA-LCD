@@ -20,7 +20,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from collect_diff import REPO_ROOT
+from collect_diff import NO_WINDOW, REPO_ROOT
 
 IMAGE = "ai-review-analysers:1"
 DOCKERFILE_DIR = Path(__file__).parent
@@ -29,12 +29,12 @@ DOCKERFILE_DIR = Path(__file__).parent
 def build_image() -> None:
     # Docker caches the layers, so after the first build this takes a second.
     subprocess.run(["docker", "build", "-q", "-t", IMAGE, str(DOCKERFILE_DIR)],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, **NO_WINDOW)
 
 
 def export_commit(sha: str, dest: Path) -> None:
     archive = subprocess.run(["git", "archive", "--format=tar", sha], cwd=REPO_ROOT,
-                             check=True, capture_output=True).stdout
+                             check=True, capture_output=True, **NO_WINDOW).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(dest, filter="data")
 
@@ -43,7 +43,7 @@ def run_in_container(src: Path, *command: str) -> str:
     result = subprocess.run(
         ["docker", "run", "--rm", "--network", "none",
          "-v", f"{src}:/src:ro", IMAGE, *command],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", **NO_WINDOW,
     )
     # Both tools exit with 1 when they find something; that is not a failure.
     if result.returncode not in (0, 1):
