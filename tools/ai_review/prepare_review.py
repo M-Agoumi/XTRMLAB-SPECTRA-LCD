@@ -162,18 +162,59 @@ def plan_file(diff: dict, f: dict, findings: list[dict], index: dict) -> list[di
         if tokens(text) <= CHUNK_BUDGET:
             return [{"path": path, "part": "whole file", "tokens": tokens(text), "text": text}]
 
-    # Still too big: one request per hunk, each with the findings in its range.
+    # Still too big: one request per hunk; a hunk that is itself too big
+    # (a new 800-line file is a single hunk) is split into pieces.
     chunks = []
     for i, hunk in enumerate(split_hunks(f["patch"]), 1):
-        start = int(re.search(r"\+(\d+)", hunk.split("\n@@")[-1]).group(1))
-        span = range(start, start + hunk.count("\n"))
-        own = [x for x in findings if x["line"] in span]
-        text = render(path, hunk, own, [])
-        if tokens(text) > CHUNK_BUDGET:  # a single giant hunk: cut it, and say so
-            keep = int(CHUNK_BUDGET * CHARS_PER_TOKEN * 0.8)
-            text = text[:keep] + "\n[... hunk cut to fit the model's window ...]"
-        chunks.append({"path": path, "part": f"hunk {i}", "tokens": tokens(text), "text": text})
+        pieces = split_big_hunk(hunk, findings, path)
+        for j, (piece, own) in enumerate(pieces, 1):
+            text = render(path, piece, own, [])
+            part = f"hunk {i}" if len(pieces) == 1 else f"hunk {i}, piece {j}/{len(pieces)}"
+            chunks.append({"path": path, "part": part, "tokens": tokens(text), "text": text})
     return chunks
+
+
+def split_big_hunk(hunk: str, findings: list[dict], path: str) -> list[tuple[str, list[dict]]]:
+    """Split one hunk into pieces that each fit, with each piece's findings.
+
+    We cut only between lines, and prefer to cut just before a new def or
+    class, so a function is not split down the middle when that can be
+    avoided. Each piece gets its own "@@ +line @@" header so the model still
+    knows the real line numbers.
+    """
+    header, _, body = hunk.partition("\n@@")
+    hunk_line, *rows = ("@@" + body).split("\n")
+    new_line = int(re.search(r"\+(\d+)", hunk_line).group(1))
+    # Room left for the rows once the header and findings are counted.
+    room = int((CHUNK_BUDGET - tokens(header) - 200) * CHARS_PER_TOKEN)
+
+    def is_boundary(row: str) -> bool:
+        return re.match(r"^[+ ]\s{0,4}(async def |def |class |@)", row) is not None
+
+    pieces, current, size, first, line = [], [], 0, new_line, new_line
+    best_cut = None  # index in `current` of the last def/class seen
+    for row in rows:
+        if size + len(row) + 1 > room and current:
+            cut = best_cut if best_cut else len(current)  # fall back to a plain line cut
+            pieces.append((first, current[:cut]))
+            current = current[cut:]
+            first = line - sum(1 for r in current if not r.startswith("-"))
+            size, best_cut = sum(len(r) + 1 for r in current), None
+        if is_boundary(row) and current:
+            best_cut = len(current)
+        current.append(row)
+        size += len(row) + 1
+        if not row.startswith("-"):
+            line += 1  # added and context rows exist on the new side
+    pieces.append((first, current))
+
+    out = []
+    for start, piece_rows in pieces:
+        span = range(start, start + sum(1 for r in piece_rows if not r.startswith("-")))
+        own = [x for x in findings if x["line"] in span]
+        text = f"{header}\n@@ +{start} @@ (part of a larger change)\n" + "\n".join(piece_rows)
+        out.append((text, own))
+    return out
 
 
 def plan(sha: str) -> dict:
