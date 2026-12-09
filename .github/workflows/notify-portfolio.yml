@@ -1,0 +1,32 @@
+name: Notify portfolio
+
+# Tells rigvue.magoumi.me (and the portfolio) to refresh its list of releases.
+# Build publishes releases with GITHUB_TOKEN, which does not trigger `release`
+# events, so this also runs after every successful Build.
+on:
+  release:
+    types: [published, edited, deleted]
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refresh the release list
+        env:
+          SECRET: ${{ secrets.PORTFOLIO_REVALIDATE_SECRET }}
+        run: |
+          if [ -z "$SECRET" ]; then
+            echo "::warning::PORTFOLIO_REVALIDATE_SECRET is not set; the site will pick up the release within an hour."
+            exit 0
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "x-revalidate-secret: $SECRET" \
+            --retry 3 --retry-all-errors --max-time 30 \
+            https://magoumi.me/api/revalidate

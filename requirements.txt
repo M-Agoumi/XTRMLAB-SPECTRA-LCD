@@ -22,10 +22,10 @@ psutil>=5.9
 # weather.py (the dashboard's optional weather middle-content option)
 # uses only stdlib urllib -- no extra package needed, just a working
 # internet connection to reach Open-Meteo.
-numpy>=1.24          # required -- gauge rendering + background gradients
-pycairo>=1.24        # required -- gauge rendering (prebuilt wheel on Windows)
-nvidia-ml-py>=12.0   # optional -- NVIDIA GPU/VRAM/power stats; degrades gracefully without one
-winsdk>=1.0.0b1      # optional -- Spotify/now-playing album art (Windows 10 1809+).
+numpy>=2.2.6          # required -- gauge rendering + background gradients
+pycairo>=1.29.1        # required -- gauge rendering (prebuilt wheel on Windows)
+nvidia-ml-py>=13.615.71   # optional -- NVIDIA GPU/VRAM/power stats; degrades gracefully without one
+winsdk>=1.0.0b10      # optional -- Spotify/now-playing album art (Windows 10 1809+).
                      # winsdk has never published a stable release past
                      # 1.0.0 betas (only 1.0.0b1..b10 exist on PyPI as of
                      # this writing) -- a `>=1.0.4` constraint here used
@@ -57,7 +57,7 @@ pystray>=0.19        # optional -- without it, closing the window quits instead
                      # of dismissing to tray, and --autostart just minimizes
 
 # --- Desktop app window: app.py --ui / scripts/run_ui.py ----------------
-pywebview>=5.0        # required -- this is the app's window. Also needs
+pywebview>=6.2.1        # required -- this is the app's window. Also needs
                      # WebView2 (ships with Windows 11; usually present on
                      # Windows 10 via Edge -- ui_window.py shows a clear
                      # message with a download link if it's missing).
