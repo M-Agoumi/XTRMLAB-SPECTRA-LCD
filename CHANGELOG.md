@@ -12,6 +12,9 @@ All notable changes to this project are documented here.
 ### Fixed
 - **Blank white window when WebView2 is broken**: if the window opens but its page never loads (a damaged, not missing, WebView2 Runtime), the app now explains how to repair WebView2 and closes the blank window instead of leaving it white with no error.
 
+### Changed
+- **Release signing is off until a trusted certificate is available.** The self-signed test certificate never satisfied Windows, and 2.1.5 to 2.1.7 shipped unsigned anyway because the signing quota had run out. Once a trusted policy is configured, a release that can't be signed now fails instead of shipping unsigned.
+
 ## [2.1.1] — 2026-09-22
 
 ### Fixed

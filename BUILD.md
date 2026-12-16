@@ -158,15 +158,11 @@ built the spec, but never ran the actual .exe):
     is the actual fix, since Smart App Control's evaluation leans on
     the exe's reputation/signature.
 
-    CI now signs every beta/prod build via
-    [SignPath.io](https://signpath.io) (see `.github/workflows/build.yml`'s
-    "Sign the exe (SignPath)" step) -- but currently under SignPath's
-    **"CI Beta Signing" policy, which is backed by a self-signed TEST
-    certificate**, not a real CA-trusted one. That's enough to prove the
-    CI -> SignPath pipeline works end to end, but it does **not** get
-    SmartScreen or Smart App Control to actually trust the exe for
-    anyone else -- a self-signed cert has no chain to a root Windows
-    already trusts, no matter how many builds get signed with it.
+    CI can sign production releases via [SignPath.io](https://signpath.io),
+    but it is switched off until there is a CA-trusted certificate (see
+    "Getting a trusted signature" below). Releases are unsigned today.
+    The earlier set-up used a self-signed TEST certificate, which
+    Windows does not trust on anyone else's PC.
 
     The real fix is [SignPath Foundation](https://signpath.org)'s free
     OSS certificate program (a separate thing from the signpath.io
@@ -221,6 +217,51 @@ built the spec, but never ran the actual .exe):
     qualifies) or testing inside a disposable Windows Sandbox/VM with
     Smart App Control off there (see above) -- don't keep chasing local
     workarounds for this specific wall.
+
+## Getting a trusted signature
+
+An MSI is not trusted more than an exe. Windows looks at the signature
+and the file's reputation.
+
+1. Apply to [SignPath Foundation](https://signpath.org) (free for open
+   source). Azure Artifact Signing only accepts individual developers in
+   the US and Canada.
+2. Once approved, set the repository variable `SIGNPATH_SIGNING_POLICY`
+   to the slug of the trusted policy. Check that the organization id and
+   project slug in `build.yml` still match, and that the API token
+   belongs to that organization.
+3. Push a `v*` tag. CI signs the exe and the installer, then fails the
+   release if either signature isn't valid.
+
+A new certificate can still show a SmartScreen prompt until the signed
+files build up reputation. Keep the same signer across releases.
+
+## Microsoft Store listing
+
+The Store doesn't host an MSI/EXE app. It saves the package URL from the
+submission and downloads from it on every install. That URL must be
+permanent and answer 200 directly:
+
+- **Never submit a `release-assets.githubusercontent.com` URL.** It is
+  what a GitHub release link redirects to, and it expires after an hour.
+  This broke every Store install of 2.1.5 (issue #34).
+- Submit a versioned URL on a host that serves the file itself. The file
+  must never change after submission.
+
+Check a URL before submitting it. This must print `200 0`:
+
+```
+curl.exe -sIL -o NUL -w "%{http_code} %{num_redirects}" <package-url>
+```
+
+Check what the live listing uses (look at `Installer Url`):
+
+```
+winget show --id XPFFDSWK6KQWT6 --source msstore
+```
+
+Microsoft also requires the installer and the files in it to carry a
+CA-trusted signature, so sort out signing first.
 
 ## Hardware sensors (CPU Temp)
 
