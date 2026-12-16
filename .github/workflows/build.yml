@@ -185,29 +185,19 @@ jobs:
         run: pyinstaller packaging/hongtai_screen.spec
 
       - name: Sign the exe (SignPath)
-        # Uses SignPath's "CI Beta Signing" policy, currently backed by
-        # a self-signed TEST certificate (see BUILD.md's Smart App
-        # Control note -- a self-signed cert doesn't get SmartScreen/
-        # Smart App Control to actually trust the exe, this just proves
-        # the CI -> SignPath pipeline itself works end to end). Swap
-        # -SigningPolicySlug to a real release policy once SignPath's
-        # free OSS program issues an actual trusted certificate.
-        #
-        # continue-on-error: true -- SignPath's free OSS tier has a
-        # yearly artifact-size quota (confirmed by a real CI failure:
-        # "Yearly quota for artifact size has been exceeded", a 400
-        # from SignPath's API, not a build problem). Since this cert is
-        # only a self-signed test cert anyway (see above -- it doesn't
-        # get end users past SmartScreen/Smart App Control today), a
-        # quota outage isn't worth blocking every release over: the
-        # step still tries every run, but "Publish release" below runs
-        # either way and just ships the plain unsigned exe (exactly
-        # what every release shipped before SignPath was wired in) when
-        # signing doesn't come back.
-        continue-on-error: true
+        # Off until the SIGNPATH_SIGNING_POLICY repository variable names
+        # a policy backed by a CA-trusted certificate (see BUILD.md's
+        # "Getting a trusted signature"). The self-signed test policy
+        # used before never helped users, and signing two ~135 MB files
+        # on every develop push used up SignPath's yearly size quota:
+        # 2.1.5, 2.1.6 and 2.1.7 all shipped unsigned behind a green
+        # build. So: production tags only, and no continue-on-error --
+        # once signing is on, a release that can't be signed must fail.
+        if: steps.channel.outputs.channel == 'prod' && vars.SIGNPATH_SIGNING_POLICY != ''
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
         run: |
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
           Install-Module -Name SignPath -Force
@@ -224,9 +214,10 @@ jobs:
             -ApiToken $env:SIGNPATH_API_TOKEN `
             -OrganizationId "cd586646-a92e-463e-9b22-9fc099baa11c" `
             -ProjectSlug "Hongtai_Screen" `
-            -SigningPolicySlug "CI_Beta_Signing" `
+            -SigningPolicySlug $env:SIGNPATH_SIGNING_POLICY `
             -OutputArtifactPath "dist\Hongtai Screen.signed.exe" `
-            -WaitForCompletion
+            -WaitForCompletion `
+            -WaitForCompletionTimeoutInSeconds 3600
           Move-Item -Path "dist\Hongtai Screen.signed.exe" -Destination "dist\Hongtai Screen.exe" -Force
 
       - name: Install Inno Setup
@@ -252,26 +243,36 @@ jobs:
             /DAppVersion=${{ steps.channel.outputs.installer_version }}
 
       - name: Sign the installer (SignPath)
-        # Same reasoning as "Sign the exe" above, applied to the
-        # installer too -- a second signing request against the same
-        # already-authenticated SignPath session/module install.
-        # continue-on-error: true for the same quota reason as that
-        # step; an unsigned installer is still a strict improvement over
-        # no installer at all, which is what shipped before this existed.
-        continue-on-error: true
+        # Same conditions as "Sign the exe" above. The exe is signed
+        # first, so the installer carries the signed copy.
+        if: steps.channel.outputs.channel == 'prod' && vars.SIGNPATH_SIGNING_POLICY != ''
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
         run: |
           Submit-SigningRequest `
             -InputArtifactPath "dist\Rigvue-Setup.exe" `
             -ApiToken $env:SIGNPATH_API_TOKEN `
             -OrganizationId "cd586646-a92e-463e-9b22-9fc099baa11c" `
             -ProjectSlug "Hongtai_Screen" `
-            -SigningPolicySlug "CI_Beta_Signing" `
+            -SigningPolicySlug $env:SIGNPATH_SIGNING_POLICY `
             -OutputArtifactPath "dist\Rigvue-Setup.signed.exe" `
-            -WaitForCompletion
+            -WaitForCompletion `
+            -WaitForCompletionTimeoutInSeconds 3600
           Move-Item -Path "dist\Rigvue-Setup.signed.exe" -Destination "dist\Rigvue-Setup.exe" -Force
+
+      - name: Verify the signatures
+        # "Valid" needs a chain to a root Windows already trusts, so this
+        # also rejects a self-signed policy set by mistake.
+        if: steps.channel.outputs.channel == 'prod' && vars.SIGNPATH_SIGNING_POLICY != ''
+        shell: pwsh
+        run: |
+          foreach ($f in "dist\Hongtai Screen.exe", "dist\Rigvue-Setup.exe") {
+            $sig = Get-AuthenticodeSignature $f
+            Write-Host "$f -> $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed: $($sig.StatusMessage)" }
+          }
 
       - name: Delete previous beta release
         # GitHub's "immutable releases" now refuse to let an action
